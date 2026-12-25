@@ -50,8 +50,11 @@ if (process.env.APP_URL) {
     console.warn(`Invalid APP_URL; using ${fallbackOrigin}: ${error.message}`);
   }
 }
+const allowedOrigins = dev
+  ? [...new Set([origin, fallbackOrigin, `http://127.0.0.1:${port}`])]
+  : [origin];
 const io = new SocketServer(server, {
-  cors: { origin, methods: ["GET", "POST"], credentials: true },
+  cors: { origin: allowedOrigins, methods: ["GET", "POST"], credentials: true },
   transports: ["websocket", "polling"],
   pingInterval: 25000,
   pingTimeout: 20000,
@@ -72,7 +75,7 @@ io.use(async (socket, nextSocket) => {
   try {
     const token = socket.handshake.auth?.token;
     if (!token || !process.env.CLERK_SECRET_KEY) throw new Error("Sign in to connect");
-    const claims = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY, authorizedParties: [origin] });
+    const claims = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY, authorizedParties: allowedOrigins });
     if (!claims.sub) throw new Error("Invalid session");
     socket.data.userId = claims.sub;
     nextSocket();

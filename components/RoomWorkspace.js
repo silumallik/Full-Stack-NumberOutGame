@@ -71,6 +71,8 @@ function RoomLive({ roomId }) {
   const [toastKind, setToastKind] = useState("success");
   const [connectedIds, setConnectedIds] = useState([]);
   const [onlineCount, setOnlineCount] = useState(0);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [roomSubscribed, setRoomSubscribed] = useState(false);
   const [screenMode, setScreenMode] = useState("normal");
   const [sound, setSound] = useState(false);
   const [revealing, setRevealing] = useState(false);
@@ -109,10 +111,13 @@ function RoomLive({ roomId }) {
         socket = io(window.location.origin, { auth: (callback) => { void getToken().then((token) => callback({ token })).catch(() => callback({ token: null })); }, transports: ["websocket", "polling"], reconnection: true, reconnectionAttempts: Infinity });
         socketRef.current = socket;
         socket.on("connect", () => {
+          setSocketConnected(true);
+          void loadRoom();
           const latest = dataRef.current;
-          if (latest?.room?.isAdmin || latest?.room?.isMember) socket.emit("room:subscribe", { roomId: roomKey }, (reply) => { if (!reply?.ok) announce(reply?.error || "Live room connection unavailable", "error"); });
+          if (latest?.room?.isAdmin || latest?.room?.isMember) socket.emit("room:subscribe", { roomId: roomKey }, (reply) => setRoomSubscribed(Boolean(reply?.ok)));
         });
-        socket.on("connect_error", () => announce("Reconnecting to the live room…", "error"));
+        socket.on("disconnect", () => { setSocketConnected(false); setRoomSubscribed(false); });
+        socket.on("connect_error", () => { setSocketConnected(false); setRoomSubscribed(false); });
         socket.on("room:presence", (presence) => { setConnectedIds(presence.connectedUserIds || []); setOnlineCount(presence.count || 0); });
         socket.on("room:join-approved", (event) => { if (event.userId === user?.id) { announce("You’re in! The host approved your seat."); void loadRoom(); } });
         socket.on("room:join-rejected", (event) => { if (event.userId === user?.id) { announce("The host couldn’t approve this request.", "error"); void loadRoom(); } });
@@ -129,7 +134,7 @@ function RoomLive({ roomId }) {
         socket.on("game:results-updated", ({ results }) => { setData((current) => current ? { ...current, results } : current); announce("The number is out. Check your result."); });
         socket.on("game:reset-completed", ({ roundNumber }) => { selectionDirtyRef.current = false; setSelectedNumbers([]); setData((current) => current ? { ...current, round: { id: "", roundNumber, gameStatus: "OPEN", selectionsLocked: false, generatedNumber: null }, results: [], requests: [], ownRequest: null, players: current.players.map((player) => ({ ...player, selectedNumbers: [], selectionLocked: false })) } : current); announce(`Round ${roundNumber} is ready.`); void loadRoom(); });
         socket.on("room:deleted", ({ message }) => { setPageError(message || "This room has been closed."); setData(null); });
-      } catch { if (alive) announce("Live connection will retry shortly.", "error"); }
+      } catch { if (alive) { setSocketConnected(false); setRoomSubscribed(false); } }
     }
     void connect();
     return () => { alive = false; socket?.disconnect(); socketRef.current = null; };
@@ -137,8 +142,16 @@ function RoomLive({ roomId }) {
 
   useEffect(() => {
     const socket = socketRef.current;
-    if (socket?.connected && (data?.room?.isAdmin || data?.room?.isMember)) socket.emit("room:subscribe", { roomId: roomKey }, () => {});
+    if (socket?.connected && (data?.room?.isAdmin || data?.room?.isMember)) socket.emit("room:subscribe", { roomId: roomKey }, (reply) => setRoomSubscribed(Boolean(reply?.ok)));
+    else if (!data?.room?.isAdmin && !data?.room?.isMember) setRoomSubscribed(false);
   }, [data?.room?.isAdmin, data?.room?.isMember, roomKey]);
+
+  useEffect(() => {
+    const needsFallback = !socketConnected || ((data?.room?.isAdmin || data?.room?.isMember) && !roomSubscribed);
+    if (!needsFallback) return;
+    const timer = window.setInterval(() => { void loadRoom(); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [socketConnected, roomSubscribed, data?.room?.isAdmin, data?.room?.isMember, loadRoom]);
 
   useEffect(() => {
     const syncFullscreen = () => { if (!document.fullscreenElement) setScreenMode((mode) => mode === "full" ? "normal" : mode); };
@@ -210,11 +223,12 @@ function RoomLive({ roomId }) {
   const isPlayer = Boolean(ownPlayer);
   const locked = round.gameStatus !== "OPEN" || round.selectionsLocked;
   const connectionOnline = new Set(connectedIds);
+  const liveReady = socketConnected && (!(room.isAdmin || room.isMember) || roomSubscribed);
   const totalBets = players.reduce((sum, player) => sum + player.betAmount, 0);
 
   return <div className={`room-workspace ${screenMode === "full" ? "room-presentation" : ""}`}>
     <Toast message={toast} kind={toastKind} />
-    <div className="room-breadcrumb"><Link href="/dashboard"><ArrowLeft size={15} /> Rooms</Link><span>/</span><span>{room.roomId}</span>{room.isAdmin && <span className="admin-badge"><Crown size={12} /> HOST</span>}<button className="share-button" onClick={copyRoomLink}><Copy size={14} /> Share room</button></div>
+    <div className="room-breadcrumb"><Link href="/dashboard"><ArrowLeft size={15} /> Rooms</Link><span>/</span><span>{room.roomId}</span><span className={`room-live-status ${liveReady ? "is-live" : "is-reconnecting"}`} aria-live="polite"><i />{liveReady ? "LIVE" : "RECONNECTING"}</span>{room.isAdmin && <span className="admin-badge"><Crown size={12} /> HOST</span>}<button className="share-button" onClick={copyRoomLink}><Copy size={14} /> Share room</button></div>
     {pageError && data && <p className="error-banner room-error">{pageError}<button onClick={() => setPageError("")}><X size={14} /></button></p>}
     <section className="room-overview card-shell">
       <div className="room-overview-main"><div className="room-title-line"><div className="room-title-icon"><Radio size={21} /></div><div><p className="eyebrow">NUMBEROUT ROOM</p><h1>{room.roomId}<button className="copy-icon" onClick={copyRoomLink} title="Copy room link"><Copy size={16} /></button></h1></div></div><p className="muted">Hosted by <strong className="text-ink">{room.adminName}</strong> · virtual points only</p></div>
