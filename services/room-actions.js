@@ -90,6 +90,7 @@ export async function startNextRound(roomId, adminId, expectedRoundNumber) {
   const session = await mongoose.startSession();
   let nextRound;
   let closedRequesters = [];
+  let invitedUsers = [];
   try {
     await session.withTransaction(async () => {
       const room = await Room.findOne({ roomId, adminId, roomStatus: "ACTIVE" }).session(session);
@@ -99,13 +100,15 @@ export async function startNextRound(roomId, adminId, expectedRoundNumber) {
       if (oldRound.roundNumber !== expectedRoundNumber) { const error = new Error("The room has moved to a new round. Refresh and try again."); error.status = 409; throw error; }
       const pendingRequests = await JoinRequest.find({ roomId, requestStatus: "PENDING" }).select("userId").session(session);
       closedRequesters = pendingRequests.map((item) => item.userId);
+      const activePlayers = await Player.find({ roomId, playerStatus: "ACTIVE" }).select("userId playerName").session(session);
+      invitedUsers = activePlayers.map((player) => ({ userId: player.userId, playerName: player.playerName }));
       [nextRound] = await GameRound.create([{ roomId, roundNumber: oldRound.roundNumber + 1 }], { session });
       await GameResult.deleteMany({ roundId: oldRound._id }, { session });
-      await Player.updateMany({ roomId, playerStatus: "ACTIVE" }, { $set: { selectedNumbers: [], selectionLocked: false } }, { session });
+      await Player.updateMany({ roomId, playerStatus: "ACTIVE" }, { $set: { playerStatus: "LEFT", selectedNumbers: [], selectionLocked: false, nextRoundInvitedRound: nextRound.roundNumber } }, { session });
       await JoinRequest.updateMany({ roomId, requestStatus: "PENDING" }, { $set: { requestStatus: "REJECTED", decidedAt: new Date() } }, { session });
       await Room.updateOne({ _id: room._id, currentRound: oldRound._id }, { $set: { currentRound: nextRound._id } }, { session });
       await GameRound.deleteOne({ _id: oldRound._id }, { session });
     });
   } finally { await session.endSession(); }
-  return { roundNumber: nextRound.roundNumber, closedRequesters };
+  return { roundNumber: nextRound.roundNumber, closedRequesters, invitedUsers };
 }

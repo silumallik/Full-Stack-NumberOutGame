@@ -9,6 +9,7 @@ const PlayerSchema = new mongoose.Schema({
   selectedNumbers: { type: [Number], default: [] },
   selectionLocked: { type: Boolean, default: false },
   playerStatus: { type: String, enum: ["ACTIVE", "LEFT"], default: "ACTIVE" },
+  nextRoundInvitedRound: { type: Number, default: null },
   joinedAt: { type: Date, default: Date.now },
 }, { timestamps: true });
 

@@ -91,6 +91,8 @@ function RoomLive({ roomId }) {
   const [joinBusy, setJoinBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [toastKind, setToastKind] = useState("success");
+  const [nextRoundInvite, setNextRoundInvite] = useState(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [connectedIds, setConnectedIds] = useState([]);
   const [onlineCount, setOnlineCount] = useState(0);
   const [socketConnected, setSocketConnected] = useState(false);
@@ -100,6 +102,7 @@ function RoomLive({ roomId }) {
   const [revealing, setRevealing] = useState(false);
   const socketRef = useRef(null);
   const dataRef = useRef(null);
+  const joinAreaRef = useRef(null);
   const selectionDirtyRef = useRef(false);
   const soundRef = useRef(sound);
   const roomKey = roomId.toUpperCase();
@@ -116,6 +119,8 @@ function RoomLive({ roomId }) {
       setData(result); setPageError("");
       const own = result.players.find((player) => player.userId === user?.id);
       if (own) { if (!selectionDirtyRef.current) setSelectedNumbers(own.selectedNumbers || []); setPlayerName(own.playerName); setBetAmount(String(own.betAmount)); }
+      else setPlayerName((current) => current || result.previousPlayer?.playerName || "");
+      setNextRoundInvite(result.nextRoundInvitation || null);
       return result;
     } catch (error) { setPageError(error.message); return null; }
     finally { setLoading(false); }
@@ -144,6 +149,14 @@ function RoomLive({ roomId }) {
         socket.on("room:join-approved", (event) => { if (event.userId === user?.id) { announce("You’re in! The host approved your seat."); void loadRoom(); } });
         socket.on("room:join-rejected", (event) => { if (event.userId === user?.id) { announce("The host couldn’t approve this request.", "error"); void loadRoom(); } });
         socket.on("room:join-request-received", () => { void loadRoom(); announce("A new player asked to join."); });
+        socket.on("room:next-round-invitation", (invitation) => {
+          setNextRoundInvite(invitation);
+          setSelectedNumbers([]);
+          selectionDirtyRef.current = false;
+          setRoomSubscribed(false);
+          socket.emit("room:unsubscribe", { roomId: roomKey }, () => {});
+          void loadRoom();
+        });
         socket.on("room:player-joined", () => { void loadRoom(); });
         socket.on("room:players-updated", () => { void loadRoom(); });
         socket.on("player:selection-updated", () => { void loadRoom(); });
@@ -154,7 +167,7 @@ function RoomLive({ roomId }) {
           window.setTimeout(() => setRevealing(false), 900);
         });
         socket.on("game:results-updated", ({ results }) => { setData((current) => current ? { ...current, results } : current); announce("The number is out. Check your result."); });
-        socket.on("game:reset-completed", ({ roundNumber }) => { selectionDirtyRef.current = false; setSelectedNumbers([]); setData((current) => current ? { ...current, round: { id: "", roundNumber, gameStatus: "OPEN", selectionsLocked: false, generatedNumber: null }, results: [], requests: [], ownRequest: null, players: current.players.map((player) => ({ ...player, selectedNumbers: [], selectionLocked: false })) } : current); announce(`Round ${roundNumber} is ready.`); void loadRoom(); });
+        socket.on("game:reset-completed", ({ roundNumber }) => { selectionDirtyRef.current = false; setSelectedNumbers([]); setData((current) => current ? { ...current, room: { ...current.room, playerCount: 0, isMember: false }, round: { id: "", roundNumber, gameStatus: "OPEN", selectionsLocked: false, generatedNumber: null }, results: [], requests: [], ownRequest: null, players: [] } : current); void loadRoom(); });
         socket.on("room:deleted", ({ message }) => { setPageError(message || "This room has been closed."); setData(null); });
       } catch { if (alive) { setSocketConnected(false); setRoomSubscribed(false); } }
     }
@@ -216,8 +229,24 @@ function RoomLive({ roomId }) {
     finally { setActionBusy(""); }
   }
 
+  async function respondToNextRoundInvite(decision) {
+    if (!nextRoundInvite || inviteBusy) return;
+    setInviteBusy(true); setPageError("");
+    try {
+      const response = await fetch(`/api/rooms/${roomKey}/next-round-invitation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not answer the invitation");
+      setNextRoundInvite(null);
+      if (decision === "decline") { window.location.assign("/dashboard"); return; }
+      await loadRoom();
+      announce("Request a seat to play this round.");
+      window.setTimeout(() => joinAreaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+    } catch (error) { setPageError(error.message); }
+    finally { setInviteBusy(false); }
+  }
+
   async function runAction(action) {
-    const labels = { reset: "Start a fresh round? Current picks and results will be cleared, and player memberships will stay." , delete: "Close and delete this room? All memberships, requests and round data will be removed." };
+    const labels = { reset: "Start the next round? Current picks and results will be cleared. Each joined player will be asked to request a seat again." , delete: "Close and delete this room? All memberships, requests and round data will be removed." };
     if (labels[action] && !window.confirm(labels[action])) return;
     setActionBusy(action); setPageError("");
     try {
@@ -226,7 +255,7 @@ function RoomLive({ roomId }) {
       if (action === "delete") { window.location.assign("/dashboard"); return; }
       if (action === "lock") announce("Picks locked. Ready for the draw.");
       if (action === "generate") { setRevealing(true); if (soundRef.current) playRevealSound(); window.setTimeout(() => setRevealing(false), 900); announce("Number generated. Results are live."); }
-      if (action === "reset") { selectionDirtyRef.current = false; setSelectedNumbers([]); announce(`Round ${result.roundNumber} is ready.`); }
+      if (action === "reset") { selectionDirtyRef.current = false; setSelectedNumbers([]); announce(`Round ${result.roundNumber} is ready. ${result.invitedCount || 0} player${result.invitedCount === 1 ? " has" : "s have"} been invited.`); }
       await loadRoom();
     } catch (error) { setPageError(error.message); }
     finally { setActionBusy(""); }
@@ -250,6 +279,7 @@ function RoomLive({ roomId }) {
 
   return <div className={`room-workspace ${screenMode === "full" ? "room-presentation" : ""}`}>
     <Toast message={toast} kind={toastKind} />
+    {nextRoundInvite && !room.isAdmin && <div className="modal-backdrop" role="presentation"><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="next-round-invite-title"><div className="modal-icon"><UsersRound size={22} /></div><p className="eyebrow">ROUND {nextRoundInvite.roundNumber}</p><h3 id="next-round-invite-title">Play the next round?</h3><p className="muted">Your old seat has ended. Join again? If you say yes, you can send a new request to the host. If you say no, you’ll leave this room.</p><button type="button" className="btn btn-blue w-full" onClick={() => void respondToNextRoundInvite("accept")} disabled={inviteBusy}>{inviteBusy ? <LoaderCircle className="spin" size={17} /> : <ArrowRight size={17} />} Yes, request a seat</button><button type="button" className="btn btn-quiet w-full" onClick={() => void respondToNextRoundInvite("decline")} disabled={inviteBusy}>No, leave the room</button></section></div>}
     <div className="room-breadcrumb"><Link href="/dashboard"><ArrowLeft size={15} /> Rooms</Link><span>/</span><span>{room.roomId}</span><span className={`room-live-status ${liveReady ? "is-live" : "is-reconnecting"}`} aria-live="polite"><i />{liveReady ? "LIVE" : "RECONNECTING"}</span>{room.isAdmin && <span className="admin-badge"><Crown size={12} /> HOST</span>}<button className="share-button" onClick={copyRoomLink}><Copy size={14} /> Share room</button></div>
     {pageError && data && <p className="error-banner room-error">{pageError}<button onClick={() => setPageError("")}><X size={14} /></button></p>}
     <section className="room-overview card-shell">
@@ -258,7 +288,7 @@ function RoomLive({ roomId }) {
       <span className={`status-pill overview-pill ${round.gameStatus === "OPEN" ? "status-open" : round.gameStatus === "LOCKED" ? "status-locked" : "status-done"}`}><span />{round.gameStatus === "OPEN" ? "PICKS OPEN" : round.gameStatus === "LOCKED" ? "PICKS LOCKED" : "ROUND COMPLETE"}</span>
     </section>
 
-    {!room.isAdmin && !isPlayer && <section className="join-area">
+    {!room.isAdmin && !isPlayer && <section className="join-area" ref={joinAreaRef}>
       {ownRequest?.status === "PENDING" ? <div className="pending-card card-shell"><div className="pending-spinner"><Clock3 size={23} /></div><p className="eyebrow">REQUEST SENT</p><h2>Waiting on the host.</h2><p className="muted">Your seat request is in. You’ll be able to join as soon as the host approves it.</p><div className="pending-ticket"><span>YOUR BET</span><strong>{betAmount} <small>virtual pts</small></strong><span>YOUR PICKS</span><div>{selectedNumbers.map((number) => <b key={number}>{number}</b>)}</div></div><div className="pending-live"><span className="live-dot" /> This page updates live</div></div> : <form className="join-card card-shell" onSubmit={requestSeat}>
         <div className="join-card-heading"><div><p className="eyebrow">TAKE A SEAT</p><h2>Join this room.</h2><p className="muted">The host approves every player before they enter.</p></div><div className="step-icon blue-icon"><DoorOpen /></div></div>
         {ownRequest?.status === "REJECTED" && <div className="rejected-note"><X size={15} /> The host declined your last request. You can send a new one below.</div>}

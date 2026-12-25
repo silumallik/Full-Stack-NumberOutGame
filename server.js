@@ -105,6 +105,14 @@ io.on("connection", (socket) => {
       ack({ ok: false, error: "Could not connect to room" });
     }
   });
+  socket.on("room:unsubscribe", async (payload, ack = () => {}) => {
+    const roomId = String(payload?.roomId || "").toUpperCase();
+    if (!/^[A-Z0-9]{6,12}$/.test(roomId) || socket.data.roomId !== roomId) return ack({ ok: true });
+    await socket.leave(`room:${roomId}`);
+    socket.data.roomId = null;
+    await broadcastPresence(roomId);
+    ack({ ok: true });
+  });
   socket.on("disconnect", () => {
     if (socket.data.roomId) void broadcastPresence(socket.data.roomId);
   });

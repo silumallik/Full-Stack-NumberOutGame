@@ -39,6 +39,7 @@ export const POST = api(async (request, context, userId) => {
         { $set: { ...input, avatarUrl: user?.imageUrl || "", expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) } },
         { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true, session },
       );
+      await Player.updateOne({ roomId, userId }, { $set: { nextRoundInvitedRound: null } }, { session });
     });
   } finally { await session.endSession(); }
   emitRoom(roomId, "room:join-request-received", { id: String(requestDoc._id), playerName: requestDoc.playerName, avatarUrl: requestDoc.avatarUrl, betAmount: requestDoc.betAmount, selectedNumbers: requestDoc.selectedNumbers, createdAt: requestDoc.createdAt });

@@ -44,9 +44,10 @@ export const POST = api(async (request, context, userId) => {
     return json(result);
   }
 
-  const { roundNumber, closedRequesters } = await startNextRound(roomId, userId, expectedRoundNumber);
+  const { roundNumber, closedRequesters, invitedUsers } = await startNextRound(roomId, userId, expectedRoundNumber);
   for (const pendingUserId of closedRequesters) emitUser(pendingUserId, "room:join-rejected", { userId: pendingUserId, roomId, reason: "ROUND_RESET" });
+  for (const invitedUser of invitedUsers) emitUser(invitedUser.userId, "room:next-round-invitation", { roomId, roundNumber, playerName: invitedUser.playerName });
   emitRoom(roomId, "game:reset-completed", { roundNumber });
   emitRoom(roomId, "room:players-updated", { roomId });
-  return json({ gameStatus: "OPEN", roundNumber });
+  return json({ gameStatus: "OPEN", roundNumber, invitedCount: invitedUsers.length });
 }, { limit: 10, windowSeconds: 60 });

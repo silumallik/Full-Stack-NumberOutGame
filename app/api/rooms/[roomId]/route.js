@@ -16,10 +16,11 @@ export const GET = api(async (_request, context, userId) => {
   const room = await Room.findOne({ roomId, roomStatus: "ACTIVE" }).lean();
   if (!room) return json({ error: "This room is no longer available" }, 404);
   const round = await GameRound.findById(room.currentRound).lean();
-  const [players, ownMembership, ownRequest] = await Promise.all([
+  const [players, ownMembership, ownRequest, previousPlayer] = await Promise.all([
     Player.find({ roomId, playerStatus: "ACTIVE" }).sort({ joinedAt: 1 }).lean(),
     Player.findOne({ roomId, userId, playerStatus: "ACTIVE" }).select("_id").lean(),
     JoinRequest.findOne({ roomId, userId }).sort({ createdAt: -1 }).lean(),
+    Player.findOne({ roomId, userId }).select("playerName playerStatus nextRoundInvitedRound").lean(),
   ]);
   const isAdmin = room.adminId === userId;
   const members = players.map((player) => ({
@@ -44,6 +45,10 @@ export const GET = api(async (_request, context, userId) => {
     players: mayEnterRoom ? members : [],
     requests: requests.map((item) => ({ id: String(item._id), playerName: item.playerName, avatarUrl: item.avatarUrl, playerId: item.userId, betAmount: item.betAmount, selectedNumbers: item.selectedNumbers, createdAt: item.createdAt })),
     ownRequest: ownRequest ? { status: ownRequest.requestStatus, createdAt: ownRequest.createdAt } : null,
+    previousPlayer: previousPlayer ? { playerName: previousPlayer.playerName } : null,
+    nextRoundInvitation: previousPlayer?.playerStatus === "LEFT" && previousPlayer.nextRoundInvitedRound === round?.roundNumber
+      ? { roundNumber: round.roundNumber, playerName: previousPlayer.playerName }
+      : null,
     results: results.map((item) => ({ playerId: String(item.playerId), playerName: item.playerName, avatarUrl: item.avatarUrl, betAmount: item.betAmount, selectedNumbers: item.selectedNumbers, generatedNumber: item.generatedNumber, matchedPosition: item.matchedPosition, payoutMultiplier: item.payoutMultiplier, payoutAmount: item.payoutAmount, netProfit: item.netProfit, resultStatus: item.resultStatus })),
   });
 });

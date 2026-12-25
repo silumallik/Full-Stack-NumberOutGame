@@ -34,10 +34,23 @@ export const PATCH = api(async (request, context, userId) => {
           { $inc: { selectionVersion: 1 } }, { new: true, session },
         );
         if (!round) { const error = new Error("The round is locked. Start a new round before approving players."); error.status = 409; throw error; }
-        [approvedPlayer] = await Player.create([{
-          roomId, userId: joinRequest.userId, playerName: joinRequest.playerName,
-          avatarUrl: joinRequest.avatarUrl, betAmount: joinRequest.betAmount, selectedNumbers: joinRequest.selectedNumbers,
-        }], { session });
+        approvedPlayer = await Player.findOne({ roomId, userId: joinRequest.userId }).session(session);
+        if (approvedPlayer) {
+          approvedPlayer.playerName = joinRequest.playerName;
+          approvedPlayer.avatarUrl = joinRequest.avatarUrl;
+          approvedPlayer.betAmount = joinRequest.betAmount;
+          approvedPlayer.selectedNumbers = joinRequest.selectedNumbers;
+          approvedPlayer.selectionLocked = false;
+          approvedPlayer.playerStatus = "ACTIVE";
+          approvedPlayer.nextRoundInvitedRound = null;
+          approvedPlayer.joinedAt = new Date();
+          await approvedPlayer.save({ session });
+        } else {
+          [approvedPlayer] = await Player.create([{
+            roomId, userId: joinRequest.userId, playerName: joinRequest.playerName,
+            avatarUrl: joinRequest.avatarUrl, betAmount: joinRequest.betAmount, selectedNumbers: joinRequest.selectedNumbers,
+          }], { session });
+        }
       }
       joinRequest.requestStatus = decision === "approve" ? "APPROVED" : "REJECTED";
       joinRequest.decidedAt = new Date();
